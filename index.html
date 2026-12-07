@@ -1,0 +1,143 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>FerreIA TJ - Asesor y Comparador</title>
+  <style>
+    body { font-family: system-ui, sans-serif; background: #f4f6f8; color: #1f2937; margin: 0; padding: 20px; }
+    .container { max-width: 820px; margin: auto; }
+    header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px; }
+    .badge { padding: 5px 10px; border-radius: 999px; font-size: 12px; font-weight: 600; background: #e5e7eb; }
+    .badge.real { background: #dcfce7; color: #166534; }
+    .card { background: #fff; padding: 20px; border-radius: 10px; box-shadow: 0 2px 6px rgba(0,0,0,0.06); margin-bottom: 20px; }
+    textarea, select, input[type="file"] { width: 100%; padding: 10px; margin: 8px 0 14px; border: 1px solid #d1d5db; border-radius: 6px; box-sizing: border-box; }
+    button { background: #2563eb; color: #fff; border: none; padding: 10px 18px; border-radius: 6px; cursor: pointer; font-weight: 600; }
+    button:hover { background: #1d4ed8; }
+    button:disabled { background: #9ca3af; }
+    table { width: 100%; border-collapse: collapse; margin-top: 12px; font-size: 14px; }
+    th, td { text-align: left; padding: 8px; border-bottom: 1px solid #e5e7eb; }
+    .total-box { background: #eff6ff; border-left: 4px solid #2563eb; padding: 12px; margin-top: 12px; border-radius: 4px; }
+    .alt-box { background: #f9fafb; border: 1px solid #e5e7eb; padding: 10px; margin-top: 10px; border-radius: 6px; font-size: 14px; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <div>
+        <h1 style="margin:0;">FerreIA TJ</h1>
+        <small>Asesoría ferretera y comparación de canasta en Tijuana (Azure + Gemini)</small>
+      </div>
+      <span id="statusBadge" class="badge">Conectando...</span>
+    </header>
+
+    <div class="card">
+      <h2 style="margin-top:0;">1. Asesor Técnico + Canasta Óptima</h2>
+      <label>Describe tu problema de reparación o construcción:</label>
+      <textarea id="desc" rows="3" placeholder="Ej. Se me gotea la llave del lavabo y necesito cambiar la manguera..."></textarea>
+      <label>Foto de la pieza o avería (opcional):</label>
+      <input type="file" id="foto" accept="image/*" />
+      <button id="btnCotizar" onclick="cotizar()">Cotizar canasta</button>
+      <div id="resultado"></div>
+    </div>
+
+    <div class="card">
+      <h2 style="margin-top:0;">2. Actualización de Precios por Ticket (OCR)</h2>
+      <label>Sucursal:</label>
+      <select id="sucursalId">
+        <option value="1">Home Depot Zona Río</option>
+        <option value="2">PETSA Otay</option>
+        <option value="3">Fix Playas</option>
+        <option value="4">El Águila Centro</option>
+      </select>
+      <label>Texto extraído del ticket:</label>
+      <textarea id="ticketTexto" rows="3">Cinta teflon 3/4 $22.50
+Llave de paso 1/2 $92.00</textarea>
+      <button onclick="enviarTicket()">Registrar precios</button>
+      <div id="ocrResultado" style="margin-top:10px; font-size:14px;"></div>
+    </div>
+  </div>
+
+  <script>
+    fetch('/health').then(r => r.json()).then(d => {
+      const b = document.getElementById('statusBadge');
+      b.textContent = d.gemini === 'real' ? 'Gemini API: ACTIVA' : 'Modo Simulado';
+      if (d.gemini === 'real') b.classList.add('real');
+    });
+
+    async function cotizar() {
+      const btn = document.getElementById('btnCotizar');
+      const out = document.getElementById('resultado');
+      const desc = document.getElementById('desc').value.trim();
+      const foto = document.getElementById('foto').files[0];
+      if (!desc && !foto) return alert('Escribe una descripción o sube una foto.');
+
+      btn.disabled = true;
+      out.innerHTML = '<p>Analizando con IA y calculando rutas en Tijuana...</p>';
+      try {
+        let res;
+        if (foto) {
+          const fd = new FormData();
+          fd.append('descripcion', desc);
+          fd.append('foto', foto);
+          res = await fetch('/asesor/foto', { method: 'POST', body: fd });
+        } else {
+          res = await fetch('/asesor', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ descripcion: desc })
+          });
+        }
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || 'Error en la consulta');
+        renderResultado(data);
+      } catch (e) {
+        out.innerHTML = `<p style="color:#b91c1c;">Error: ${e.message}</p>`;
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
+    function renderResultado(data) {
+      const m = data.comparacion.mejor_opcion;
+      const una = data.comparacion.mejor_en_una_sola_tienda;
+      const filas = m.detalle.map(d =>
+        `<tr><td>${d.producto}</td><td>${d.cantidad}</td><td>$${d.precio_unitario.toFixed(2)}</td><td>$${d.subtotal.toFixed(2)}</td><td>${d.sucursal}</td></tr>`
+      ).join('');
+
+      let html = `
+        <div class="total-box">
+          <strong>Diagnóstico IA:</strong> ${data.diagnostico}<br><br>
+          <strong>Mejor opción:</strong> ${m.sucursales.join(' + ')}<br>
+          Productos: <b>$${m.costo_productos.toFixed(2)}</b> |
+          Traslado (${m.distancia_km} km): <b>$${m.costo_traslado.toFixed(2)}</b> |
+          <strong>TOTAL: $${m.costo_total.toFixed(2)} MXN</strong>
+        </div>
+        <table>
+          <thead><tr><th>Producto</th><th>Cant.</th><th>Unit.</th><th>Subtotal</th><th>Sucursal</th></tr></thead>
+          <tbody>${filas}</tbody>
+        </table>`;
+      if (una && una.sucursales[0] !== m.sucursales.join(' + ')) {
+        html += `<div class="alt-box"><strong>Si prefieres una sola tienda:</strong> ${una.sucursales[0]} — Total $${una.costo_total.toFixed(2)} MXN (${una.distancia_km} km)</div>`;
+      }
+      document.getElementById('resultado').innerHTML = html;
+    }
+
+    async function enviarTicket() {
+      const res = await fetch('/ocr/ticket', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          sucursal_id: Number(document.getElementById('sucursalId').value),
+          texto: document.getElementById('ticketTexto').value
+        })
+      });
+      const data = await res.json();
+      const lista = data.precios_registrados.map(p => `${p.producto}: $${p.precio}`).join(' | ');
+      document.getElementById('ocrResultado').innerHTML = lista
+        ? `<b>Registrado en historial:</b> ${lista}`
+        : 'No se encontraron coincidencias en el catálogo.';
+    }
+  </script>
+</body>
+</html>
